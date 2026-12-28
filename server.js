@@ -21,6 +21,15 @@ app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/healthz", (_req, res) => res.json({ ok: true, app: "Fashion Store" }));
 app.get("/api/config", (_req, res) => res.json({ qrImageUrl: process.env.PAYMENT_QR_IMAGE_URL || "", upiId: process.env.PAYMENT_UPI_ID || "", configured: Boolean(process.env.PAYMENT_QR_IMAGE_URL || process.env.PAYMENT_UPI_ID) }));
+app.get("/api/payment-qr", async (_req, res) => {
+  const upiId = process.env.PAYMENT_UPI_ID;
+  if (!upiId) return res.status(503).send("UPI ID is not configured.");
+  try {
+    const QRCode = (await import("qrcode")).default;
+    const svg = await QRCode.toString(`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(process.env.PAYMENT_PAYEE_NAME || "Rajat Sharma")}&cu=INR`, { type: "svg", margin: 2, width: 280 });
+    res.type("image/svg+xml").send(svg);
+  } catch { res.status(500).send("Could not generate payment QR."); }
+});
 
 function requireDb(res) {
   if (!supabase) { res.status(503).json({ error: "Store database is not connected yet." }); return false; }
