@@ -3,6 +3,8 @@ import helmet from "helmet";
 import multer from "multer";
 import { createClient } from "@supabase/supabase-js";
 import path from "node:path";
+import fs from "node:fs";
+import AdmZip from "adm-zip";
 import { fileURLToPath } from "node:url";
 
 const app = express();
@@ -18,6 +20,11 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" }, contentSecurityPolicy: false }));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "public")));
+const productArchive = path.join(__dirname, "product-photos.zip");
+if (fs.existsSync(productArchive)) {
+  fs.mkdirSync(path.join(__dirname, "public", "products"), { recursive: true });
+  new AdmZip(productArchive).extractAllTo(path.join(__dirname, "public"), true);
+}
 
 app.get("/healthz", (_req, res) => res.json({ ok: true, app: "Fashion Store" }));
 app.get("/api/config", (_req, res) => res.json({ qrImageUrl: process.env.PAYMENT_QR_IMAGE_URL || "", upiId: process.env.PAYMENT_UPI_ID || "", configured: Boolean(process.env.PAYMENT_QR_IMAGE_URL || process.env.PAYMENT_UPI_ID) }));
