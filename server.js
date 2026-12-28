@@ -10,7 +10,9 @@ const PORT = process.env.PORT || 3000;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const supabaseUrl = process.env.SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const publicKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY;
 const supabase = supabaseUrl && serviceKey ? createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } }) : null;
+const publicSupabase = supabaseUrl && publicKey ? createClient(supabaseUrl, publicKey, { auth: { persistSession: false } }) : null;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, /^image\/(png|jpeg|webp)$/.test(file.mimetype)) });
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" }, contentSecurityPolicy: false }));
@@ -32,8 +34,8 @@ function requireAdmin(req, res, next) {
 }
 
 app.get("/api/products", async (_req, res) => {
-  if (!requireDb(res)) return;
-  const { data, error } = await supabase.from("products").select("id,name,category,price,image_url,description,sizes,in_stock").eq("in_stock", true).order("created_at", { ascending: false });
+  if (!publicSupabase) { res.status(503).json({ error: "Store database is not connected yet." }); return; }
+  const { data, error } = await publicSupabase.from("products").select("id,name,category,price,image_url,description,sizes,in_stock").eq("in_stock", true).order("created_at", { ascending: false });
   if (error) return res.status(500).json({ error: "Could not load products." });
   res.json(data || []);
 });
