@@ -45,9 +45,18 @@ function requireDb(res) {
 function requireAdmin(req, res, next) {
   const expected = process.env.ADMIN_PASSWORD;
   if (!expected) return res.status(503).json({ error: "Admin password is not configured." });
-  if (req.get("x-admin-password") !== expected) return res.status(401).json({ error: "Admin login required." });
+  const username = process.env.ADMIN_USERNAME || "owner";
+  if (req.get("x-admin-username") !== username || req.get("x-admin-password") !== expected) return res.status(401).json({ error: "Admin login required." });
   next();
 }
+
+app.post("/api/visit", async (req, res) => {
+  if (!requireDb(res)) return;
+  const referral = String(req.body?.referral_code || "direct").replace(/[^a-zA-Z0-9_-]/g, "").slice(0,40) || "direct";
+  const { error } = await supabase.from("site_visits").insert({ referral_code: referral });
+  if (error) return res.status(500).json({ error: "Could not record visit." });
+  res.status(201).json({ ok: true });
+});
 
 app.get("/api/products", async (_req, res) => {
   if (!publicSupabase) { res.status(503).json({ error: "Store database is not connected yet." }); return; }
@@ -58,7 +67,7 @@ app.get("/api/products", async (_req, res) => {
 
 app.post("/api/orders", upload.single("payment_screenshot"), async (req, res) => {
   if (!requireDb(res)) return;
-  const { customer_name, phone, address, items, total, payment_reference } = req.body;
+  const { customer_name, phone, address, items, total, payment_reference, referral_code } = req.body;
   if (!customer_name || !phone || !address || !req.file) return res.status(400).json({ error: "Name, phone, address and payment screenshot are required." });
   let parsed;
   try { parsed = JSON.parse(items || "[]"); } catch { return res.status(400).json({ error: "Invalid cart items." }); }
@@ -70,11 +79,30 @@ app.post("/api/orders", upload.single("payment_screenshot"), async (req, res) =>
   const objectPath = "payments/" + Date.now() + "-" + Math.random().toString(36).slice(2) + path.extname(req.file.originalname).toLowerCase();
   const { error: uploadError } = await supabase.storage.from("payment-proofs").upload(objectPath, req.file.buffer, { contentType: req.file.mimetype, upsert: false });
   if (uploadError) return res.status(500).json({ error: "Could not save payment screenshot." });
-  const { data, error } = await supabase.from("orders").insert({ customer_name: customer_name.slice(0,100), phone: phone.slice(0,20), address: address.slice(0,1000), items: safeItems, total: calculated, payment_reference: String(payment_reference || "").slice(0,100), screenshot_path: objectPath, status: "pending" }).select("id,status").single();
+  const { data, error } = await supabase.from("orders").insert({ customer_name: customer_name.slice(0,100), phone: phone.slice(0,20), address: address.slice(0,1000), items: safeItems, total: calculated, payment_reference: String(payment_reference || "").slice(0,100), screenshot_path: objectPath, status: "pending", referral_code: String(referral_code || "direct").replace(/[^a-zA-Z0-9_-]/g, "").slice(0,40) || "direct" }).select("id,status").single();
   if (error) return res.status(500).json({ error: "Order could not be placed." });
   res.status(201).json({ message: "Order submitted. Admin will verify your payment.", order: data });
 });
 
+app.post("/api/admin/login", (req, res) => {
+  const expected = process.env.ADMIN_PASSWORD;
+  const username = process.env.ADMIN_USERNAME || "owner";
+  if (!expected) return res.status(503).json({ error: "Admin password is not configured in Render." });
+  if (req.body?.username !== username || req.body?.password !== expected) return res.status(401).json({ error: "Incorrect username or password." });
+  res.json({ ok: true });
+});
+app.get("/api/admin/stats", requireAdmin, async (_req, res) => {
+  if (!requireDb(res)) return;
+  const [{ data: visits, error: visitError }, { data: orders, error: orderError }] = await Promise.all([
+    supabase.from("site_visits").select("referral_code,created_at"),
+    supabase.from("orders").select("id,total,status,referral_code,customer_name,phone,created_at")
+  ]);
+  if (visitError || orderError) return res.status(500).json({ error: "Could not load dashboard stats." });
+  const rows = orders || [];
+  const customerVisits = (visits || []).filter(v => v.referral_code === "customer").length;
+  const customerOrders = rows.filter(o => o.referral_code === "customer");
+  res.json({ totalVisits: (visits || []).length, customerVisits, totalOrders: rows.length, customerOrders: customerOrders.length, pending: rows.filter(o => o.status === "pending").length, approved: rows.filter(o => o.status === "approved").length, rejected: rows.filter(o => o.status === "rejected").length, sales: rows.filter(o => o.status === "approved").reduce((s,o)=>s+Number(o.total||0),0), customerSales: customerOrders.filter(o=>o.status === "approved").reduce((s,o)=>s+Number(o.total||0),0), orders: rows.sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).slice(0,100) });
+});
 app.get("/api/admin/orders", requireAdmin, async (_req, res) => {
   if (!requireDb(res)) return;
   const { data, error } = await supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(100);
@@ -102,5 +130,6 @@ app.post("/api/admin/products", requireAdmin, async (req, res) => {
   res.status(201).json(data);
 });
 
+app.get("/admin", (_req, res) => res.sendFile(path.join(__dirname, "public", "admin.html")));
 app.get("*", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 app.listen(PORT, () => console.log("Fashion Store running on port " + PORT));
