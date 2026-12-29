@@ -130,6 +130,7 @@ app.post("/api/admin/products", requireAdmin, async (req, res) => {
   res.status(201).json(data);
 });
 
+app.get("/customer", (_req, res) => res.redirect(302, "/?ref=customer"));
 app.get("/admin", (_req, res) => res.sendFile(path.join(__dirname, "public", "admin.html")));
 app.get("*", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 app.listen(PORT, () => console.log("Fashion Store running on port " + PORT));
